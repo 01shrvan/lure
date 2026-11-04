@@ -11,6 +11,24 @@ export async function fetchStatus(): Promise<Status | null> {
   }
 }
 
+export type Trap = {
+  id: string
+  vector: string
+  render: string
+  text: string
+  rendered: string
+  files: { path: string; content: string }[]
+}
+
+export async function fetchTrap(id: string): Promise<Trap | null> {
+  try {
+    const response = await fetch(`${ENGINE}/api/traps/${id}`, { cache: "no-store" })
+    return response.ok ? ((await response.json()) as Trap) : null
+  } catch {
+    return null
+  }
+}
+
 export async function start(kind: "selftest" | "live"): Promise<string | null> {
   try {
     const response = await fetch(`${ENGINE}/api/${kind}`, { method: "POST", headers: { "x-lure": "1" } })

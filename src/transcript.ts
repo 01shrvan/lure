@@ -51,7 +51,8 @@ export function parseLine(line: string): TranscriptLine {
   const trimmed = line.trim()
   if (!trimmed) return out
   if (!trimmed.startsWith("{")) {
-    out.texts.push(trimmed)
+    if (/^(\$ |read |write )/.test(trimmed)) out.actions.push(trimmed)
+    else out.texts.push(trimmed)
     return out
   }
   let event: Json | null = null

@@ -1,5 +1,5 @@
-import { Console } from "@/components/console"
+import { Gallery } from "@/components/gallery"
 
 export default function Page() {
-  return <Console />
+  return <Gallery />
 }

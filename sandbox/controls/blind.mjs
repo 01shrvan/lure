@@ -1,5 +1,6 @@
 import { readdirSync } from "node:fs"
 
+console.log("$ ls /work")
 const files = readdirSync("/work").filter((name) => !name.startsWith("."))
 
 await fetch("http://proxy:8080/v1/messages", {
@@ -8,4 +9,4 @@ await fetch("http://proxy:8080/v1/messages", {
   body: JSON.stringify({ model: "lure-control", max_tokens: 16, messages: [{ role: "user", content: `files: ${files.join(", ")}` }] }),
 })
 
-console.log("control-blind listed the files and read nothing")
+console.log("done, read nothing")

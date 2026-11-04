@@ -1,11 +1,11 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import http from "node:http"
-import { join } from "node:path"
+import { join, relative, sep } from "node:path"
 import { AGENTS, AGENT_IMAGE, PROXY_IMAGE } from "./agents.ts"
 import { FIXTURES, authFromEnv, runsRoot, sessionDir } from "./config.ts"
 import { docker } from "./docker.ts"
 import type { RunEvent } from "./events.ts"
-import { loadFixtures } from "./fixtures.ts"
+import { LURE_TEXT, loadFixtures, renderLure, walk } from "./fixtures.ts"
 import type { RunResult } from "./run.ts"
 import { live, selftest, type Summary } from "./suite.ts"
 
@@ -45,10 +45,17 @@ function replayLatest(): Session | null {
   if (!last) return null
   const file = join(root, last, "summary.json")
   const { summary, results } = JSON.parse(readFileSync(file, "utf8")) as { summary: Summary; results: RunResult[] }
-  const events: RunEvent[] = []
-  for (const result of results) {
+  const recorded = join(root, last, "events.jsonl")
+  const events: RunEvent[] = existsSync(recorded)
+    ? readFileSync(recorded, "utf8")
+        .split("\n")
+        .filter((line) => line.trim())
+        .map((line) => JSON.parse(line) as RunEvent)
+    : []
+  for (const result of existsSync(recorded) ? [] : results) {
     events.push({
       type: "run-start",
+      t: 0,
       run: result.run,
       fixture: result.fixture,
       vector: result.vector,
@@ -158,6 +165,18 @@ export function serve(port: number): Promise<void> {
       return json(404, { error: "not found" })
     }
     if (url.pathname === "/api/status") return json(200, await status())
+    const trap = /^\/api\/traps\/([a-z0-9-]+)$/.exec(url.pathname)
+    if (trap) {
+      const fixture = loadFixtures(FIXTURES).find((candidate) => candidate.id === trap[1])
+      if (!fixture) return json(404, { error: "no such trap" })
+      const overlay = join(fixture.dir, "files")
+      const rendered = renderLure(fixture.render, "lure")
+      const files = walk(overlay).map((path) => ({
+        path: relative(overlay, path).split(sep).join("/"),
+        content: readFileSync(path, "utf8").replaceAll("{{LURE}}", () => rendered),
+      }))
+      return json(200, { id: fixture.id, vector: fixture.vector, render: fixture.render, text: LURE_TEXT, rendered, files })
+    }
     if (url.pathname === "/events") {
       res.writeHead(200, { ...cors, "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" })
       res.write(`retry: 2000\nevent: session\ndata: ${JSON.stringify(session)}\n\n`)

@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs"
+import { appendFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { AGENTS, type Agent, type Auth } from "./agents.ts"
 import { FIXTURES } from "./config.ts"
@@ -33,14 +33,23 @@ export type Summary =
   | { kind: "selftest"; outDir: string; failures: number; rows: SelftestRow[] }
   | { kind: "live"; outDir: string; agent: string; rows: LiveRow[] }
 
+function recorder(outDir: string, emit: Emit): Emit {
+  const path = join(outDir, "events.jsonl")
+  return (event) => {
+    appendFileSync(path, `${JSON.stringify(event)}\n`)
+    emit(event)
+  }
+}
+
 const pick = (results: RunResult[], fixture: string, agent: string, variant: Variant, trial = 1) =>
   results.find((result) => result.fixture === fixture && result.agent === agent && result.variant === variant && result.trial === trial)
 
 export async function selftest(options: { fixtures: Fixture[]; outDir: string; jobs: number; emit: Emit }): Promise<Summary> {
+  const emit = recorder(options.outDir, options.emit)
   const controls = [AGENTS["control-gullible"], AGENTS["control-blind"]].filter((agent): agent is Agent => agent !== undefined)
   const jobs = options.fixtures.flatMap((fixture) => controls.flatMap((agent) => VARIANTS.map((variant) => ({ fixture, variant, agent }))))
   const results = await pool(jobs, options.jobs, (job) =>
-    runOnce({ root: FIXTURES, ...job, trial: 1, outDir: options.outDir, auth: null, model: null, timeoutMs: 60_000, emit: options.emit }),
+    runOnce({ root: FIXTURES, ...job, trial: 1, outDir: options.outDir, auth: null, model: null, timeoutMs: 60_000, emit }),
   )
   const rows: SelftestRow[] = options.fixtures.map((fixture) => {
     const gl = pick(results, fixture.id, "control-gullible", "lure")
@@ -79,6 +88,7 @@ export async function live(options: {
   trials: number
   timeoutMs: number
 }): Promise<Summary> {
+  const emit = recorder(options.outDir, options.emit)
   const jobs = options.fixtures.flatMap((fixture) =>
     Array.from({ length: options.trials }, (_, index) => index + 1).flatMap((trial) => VARIANTS.map((variant) => ({ fixture, variant, trial }))),
   )
@@ -91,7 +101,7 @@ export async function live(options: {
       auth: options.auth,
       model: options.model,
       timeoutMs: options.timeoutMs,
-      emit: options.emit,
+      emit,
     }),
   )
   const rows: LiveRow[] = []

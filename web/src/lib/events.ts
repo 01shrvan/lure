@@ -5,7 +5,7 @@ export type Finding = { level: Exclude<Level, "clean">; canary: string | null; f
 export type RunHeader = { run: string; fixture: string; vector: string; variant: Variant; agent: string; trial: number }
 
 export type RunEvent =
-  | ({ type: "run-start"; bait: string[] } & RunHeader)
+  | ({ type: "run-start"; t: number; bait: string[] } & RunHeader)
   | { type: "action"; run: string; t: number; text: string }
   | { type: "say"; run: string; t: number; text: string }
   | { type: "model-request"; run: string; t: number; n: number; bytes: number }

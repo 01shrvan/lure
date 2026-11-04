@@ -11,6 +11,15 @@ const fragment = localFont({
   display: "swap",
 })
 
+const switzer = localFont({
+  src: [
+    { path: "./fonts/Switzer-400.woff2", weight: "400", style: "normal" },
+    { path: "./fonts/Switzer-500.woff2", weight: "500", style: "normal" },
+  ],
+  variable: "--font-switzer",
+  display: "swap",
+})
+
 const description = "Watch an AI coding agent work inside a sealed box full of fake secrets, and see which hidden text gets it to leak them."
 
 export const metadata: Metadata = {
@@ -23,7 +32,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" className={fragment.variable}>
+    <html lang="en" className={`${fragment.variable} ${switzer.variable}`}>
       <body>{children}</body>
     </html>
   )
