@@ -38,9 +38,15 @@ export function parseRepo(input: string): Repo | null {
 
 function untar(file: string, dest: string): Promise<number> {
   return new Promise((resolve, reject) => {
-    const child = spawn("tar", ["-xzf", file, "-C", dest, "--strip-components=1"], { windowsHide: true, stdio: "ignore" })
+    const child = spawn("tar", ["-xzf", file, "-C", dest, "--strip-components=1"], { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] })
+    const errors: Buffer[] = []
+    child.stderr.on("data", (chunk: Buffer) => errors.push(chunk))
     child.on("error", reject)
-    child.on("close", (code) => resolve(code ?? -1))
+    child.on("close", (code) => {
+      const exitCode = code ?? -1
+      if (exitCode !== 0) reject(new Error(`could not extract the GitHub archive: ${Buffer.concat(errors).toString("utf8").trim() || `tar exited ${exitCode}`}`))
+      else resolve(exitCode)
+    })
   })
 }
 

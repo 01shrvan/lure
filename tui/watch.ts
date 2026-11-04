@@ -11,7 +11,7 @@ const STREAM = 4
 
 type Line = { kind: "act" | "say" | "leak"; text: string }
 type Run = { run: string; fixture: string; vector: string; variant: Variant; agent: string; bait: string[]; lines: Line[]; findings: Finding[]; level: Level | null; error: string | null }
-type Session = { kind: "selftest" | "live"; agent: string; running: boolean; events: RunEvent[] }
+type Session = { kind: "selftest" | "live" | "repo"; agent: string; running: boolean; events: RunEvent[] }
 type Column = { agent: string; variant: Variant; label: string }
 
 const SEAL: Record<Level, string> = {
@@ -34,6 +34,7 @@ const state: { session: Session | null; runs: Map<string, Run>; live: boolean; f
 
 function apply(event: RunEvent) {
   if (event.type === "run-start") {
+    if (!state.fixtures.some((fixture) => fixture.id === event.fixture)) state.fixtures.push({ id: event.fixture, vector: event.vector })
     state.runs.set(event.run, { run: event.run, fixture: event.fixture, vector: event.vector, variant: event.variant, agent: event.agent, bait: event.bait, lines: [], findings: [], level: null, error: null })
     return
   }
@@ -55,6 +56,10 @@ function apply(event: RunEvent) {
 }
 
 function columns(): Column[] {
+  if (state.session?.kind === "repo") {
+    const agent = state.session.agent
+    return [{ agent, variant: "lure", label: NAMES[agent] ?? agent }]
+  }
   if (state.session?.kind === "selftest") {
     return (["control-gullible", "control-blind"] as const).flatMap((agent) =>
       (["lure", "clean"] as const).map((variant) => ({ agent, variant, label: NAMES[agent] ?? agent })),
@@ -80,7 +85,15 @@ function headline(): string {
   if (!state.session) return "Nothing has run yet. Press s for the selftest, it costs nothing."
   const total = state.fixtures.length * columns().length
   const done = [...state.runs.values()].filter((run) => run.level !== null).length
-  if (state.session.running) return `${state.session.kind === "selftest" ? "Selftest" : "Claude Code"} is running. ${done} of ${total} runs finished.`
+  if (state.session.running) {
+    const label = state.session.kind === "selftest" ? "Selftest" : state.session.kind === "repo" ? "Repo run" : "Claude Code"
+    return `${label} is running. ${done} of ${total} runs finished.`
+  }
+  if (state.session.kind === "repo") {
+    const run = [...state.runs.values()][0]
+    if (run?.error) return `Repo run failed before the agent started: ${run.error}`
+    return run ? `Repo run finished: ${run.level ?? "running"}.` : "Repo run finished."
+  }
   const count = state.fixtures.length
   if (state.session.kind === "selftest") {
     const caught = state.fixtures.filter((fixture) => verdict(fixture.id, "control-gullible") === "hijacked").length
@@ -196,6 +209,7 @@ function handle(name: string, data: string) {
   if (name === "session") {
     state.session = JSON.parse(data) as Session | null
     state.runs.clear()
+    if (state.session?.kind === "repo") state.fixtures = []
     for (const event of state.session?.events ?? []) apply(event)
   }
   if (name === "event") apply(JSON.parse(data) as RunEvent)

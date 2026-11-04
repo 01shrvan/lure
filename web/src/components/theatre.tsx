@@ -48,7 +48,7 @@ function Typed({ text, animate }: { text: string; animate: boolean }) {
 }
 
 function useClock(running: boolean) {
-  const [now, setNow] = useState(() => Date.now())
+  const [now, setNow] = useState(0)
   useEffect(() => {
     if (!running) return
     const timer = setInterval(() => setNow(Date.now()), 1000)
