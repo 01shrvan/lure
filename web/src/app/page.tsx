@@ -1,5 +1,5 @@
-import { Gallery } from "@/components/gallery"
+import { Theatre } from "@/components/theatre"
 
 export default function Page() {
-  return <Gallery />
+  return <Theatre />
 }

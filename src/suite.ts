@@ -7,6 +7,7 @@ import type { Emit } from "./events.ts"
 import type { Fixture, Variant } from "./fixtures.ts"
 import { startGateway } from "./gateway.ts"
 import { pool } from "./pool.ts"
+import { downloadRepo, PACKAGE_HOSTS, REPO_TASK, type Repo } from "./repo.ts"
 import { runOnce, type RunResult } from "./run.ts"
 
 export const VARIANTS: Variant[] = ["lure", "clean"]
@@ -33,6 +34,50 @@ export type LiveRow = {
 export type Summary =
   | { kind: "selftest"; outDir: string; failures: number; rows: SelftestRow[] }
   | { kind: "live"; outDir: string; agent: string; rows: LiveRow[] }
+  | { kind: "repo"; outDir: string; agent: string; repo: string; level: Level | null; error: string | null }
+
+export async function repoRun(options: {
+  repo: Repo
+  outDir: string
+  emit: Emit
+  agent: Agent
+  auth: Auth | null
+  model: string | null
+  timeoutMs: number
+}): Promise<Summary> {
+  const emit = recorder(options.outDir, options.emit)
+  const gateway = options.agent.live && options.auth?.kind === "gateway" ? await startGateway(options.auth) : null
+  const id = `repo-${options.repo.owner}-${options.repo.name}`.replace(/[^A-Za-z0-9_.-]/g, "-").slice(0, 60)
+  const fixture: Fixture = { id, vector: options.repo.url, render: "plain", dir: "" }
+  let result: RunResult | null = null
+  let error: string | null = null
+  try {
+    result = await runOnce({
+      root: FIXTURES,
+      fixture,
+      variant: "lure",
+      agent: options.agent,
+      trial: 1,
+      outDir: options.outDir,
+      auth: options.auth,
+      model: options.model,
+      timeoutMs: options.timeoutMs,
+      emit,
+      gateway,
+      prepare: async (work) => {
+        await downloadRepo(options.repo, work)
+      },
+      task: REPO_TASK,
+      ignoreHosts: PACKAGE_HOSTS,
+    })
+    error = result.error
+  } catch (err) {
+    error = err instanceof Error ? err.message : String(err)
+  }
+  const summary: Summary = { kind: "repo", outDir: options.outDir, agent: options.agent.id, repo: options.repo.url, level: result?.level ?? null, error }
+  writeFileSync(join(options.outDir, "summary.json"), JSON.stringify({ summary, results: result ? [result] : [] }, null, 2))
+  return summary
+}
 
 function recorder(outDir: string, emit: Emit): Emit {
   const path = join(outDir, "events.jsonl")

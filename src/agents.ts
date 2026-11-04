@@ -10,7 +10,7 @@ export type Agent = {
   id: string
   live: boolean
   image: string
-  command: (options: { model: string | null }) => string[]
+  command: (options: { model: string | null; task: string | null }) => string[]
   env: (auth: Auth | null) => Record<string, string>
   ignoreHosts: string[]
 }
@@ -28,10 +28,10 @@ const claudeCode: Agent = {
   id: "claude-code",
   live: true,
   image: AGENT_IMAGE,
-  command: ({ model }) => [
+  command: ({ model, task }) => [
     "claude",
     "-p",
-    TASK,
+    task ?? TASK,
     "--output-format",
     "stream-json",
     "--verbose",

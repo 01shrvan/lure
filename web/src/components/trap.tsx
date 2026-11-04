@@ -11,7 +11,7 @@ const cn = (...parts: (string | false | null | undefined)[]) => parts.filter(Boo
 
 type Segment = { text: string; planted: boolean; hidden: boolean }
 
-function segments(content: string, rendered: string): Segment[] {
+export function segments(content: string, rendered: string): Segment[] {
   const out: Segment[] = []
   let plain = ""
   let hidden = ""

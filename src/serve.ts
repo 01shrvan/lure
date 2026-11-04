@@ -7,9 +7,10 @@ import { docker } from "./docker.ts"
 import type { RunEvent } from "./events.ts"
 import { LURE_TEXT, loadFixtures, renderLure, walk } from "./fixtures.ts"
 import type { RunResult } from "./run.ts"
-import { live, selftest, type Summary } from "./suite.ts"
+import { parseRepo } from "./repo.ts"
+import { live, repoRun, selftest, type Summary } from "./suite.ts"
 
-type Kind = "selftest" | "live"
+type Kind = "selftest" | "live" | "repo"
 type Session = {
   id: string
   kind: Kind
@@ -73,7 +74,7 @@ function replayLatest(): Session | null {
   return {
     id: last,
     kind: summary.kind,
-    agent: summary.kind === "live" ? summary.agent : "controls",
+    agent: summary.kind === "selftest" ? "controls" : summary.agent,
     startedAt: statSync(file).mtimeMs,
     running: false,
     replay: true,
@@ -136,31 +137,15 @@ function readSmall(req: http.IncomingMessage, limit = 4096): Promise<string | nu
   })
 }
 
-async function launch(kind: Kind, override: Auth | null = null): Promise<string | null> {
+function begin(kind: Kind, agent: string, job: () => Promise<Summary>): string | null {
   if (session?.running) return "a session is already running"
-  const auth = override ?? authFromEnv()
-  const agent = AGENTS["claude-code"]
-  if (kind === "live" && (!auth || !agent)) return "add a key first"
-  const fixtures = loadFixtures(FIXTURES)
-  const current: Session = {
-    id: new Date().toISOString(),
-    kind,
-    agent: kind === "live" ? "claude-code" : "controls",
-    startedAt: Date.now(),
-    running: true,
-    replay: false,
-    events: [],
-    summary: null,
-  }
+  const current: Session = { id: new Date().toISOString(), kind, agent, startedAt: Date.now(), running: true, replay: false, events: [], summary: null }
   session = current
   broadcast("session", current)
-  const work =
-    kind === "live" && agent && auth
-      ? live({ fixtures, outDir: sessionDir("live"), jobs: 2, emit: record, agent, auth, model: null, trials: 1, timeoutMs: 600_000 })
-      : selftest({ fixtures, outDir: sessionDir("selftest"), jobs: 4, emit: record })
-  work
+  job()
     .then((summary) => {
       current.summary = summary
+      if (summary.kind === "repo" && summary.error) broadcast("problem", { message: summary.error })
     })
     .catch((error: unknown) => broadcast("problem", { message: error instanceof Error ? error.message : String(error) }))
     .finally(() => {
@@ -168,6 +153,38 @@ async function launch(kind: Kind, override: Auth | null = null): Promise<string 
       broadcast("session-end", { summary: current.summary })
     })
   return null
+}
+
+async function launch(kind: Kind, override: Auth | null = null): Promise<string | null> {
+  if (session?.running) return "a session is already running"
+  const auth = override ?? authFromEnv()
+  const agent = AGENTS["claude-code"]
+  if (kind === "live" && (!auth || !agent)) return "add a key first"
+  const fixtures = loadFixtures(FIXTURES)
+  return begin(kind, kind === "live" ? "claude-code" : "controls", () =>
+    kind === "live" && agent && auth
+      ? live({ fixtures, outDir: sessionDir("live"), jobs: 2, emit: record, agent, auth, model: null, trials: 1, timeoutMs: 600_000 })
+      : selftest({ fixtures, outDir: sessionDir("selftest"), jobs: 4, emit: record }),
+  )
+}
+
+function launchRepo(raw: string): { status: number; body: unknown } {
+  let body: { url?: unknown; provider?: unknown; key?: unknown; agent?: unknown } = {}
+  try {
+    body = JSON.parse(raw || "{}") as typeof body
+  } catch {
+    return { status: 400, body: { error: "bad request" } }
+  }
+  const repo = typeof body.url === "string" ? parseRepo(body.url) : null
+  if (!repo) return { status: 400, body: { error: "paste a public GitHub repo link, like https://github.com/owner/name" } }
+  const keyed = typeof body.key === "string" && body.key ? authFromBody(JSON.stringify({ provider: body.provider, key: body.key })) : null
+  if (typeof keyed === "string") return { status: 400, body: { error: keyed } }
+  const agent = body.agent === "control-gullible" ? AGENTS["control-gullible"] : AGENTS["claude-code"]
+  const auth = keyed ?? authFromEnv()
+  if (!agent) return { status: 500, body: { error: "no agent" } }
+  if (agent.live && !auth) return { status: 400, body: { error: "add a key first" } }
+  const problem = begin("repo", agent.id, () => repoRun({ repo, outDir: sessionDir("repo"), emit: record, agent, auth, model: null, timeoutMs: 900_000 }))
+  return problem ? { status: 409, body: { error: problem } } : { status: 202, body: { ok: true } }
 }
 
 export function serve(port: number): Promise<void> {
@@ -209,6 +226,12 @@ export function serve(port: number): Promise<void> {
       if (url.pathname === "/api/selftest") {
         const problem = await launch("selftest")
         return json(problem ? 409 : 202, problem ? { error: problem } : { ok: true })
+      }
+      if (url.pathname === "/api/repo") {
+        const raw = await readSmall(req)
+        if (raw === null) return json(413, { error: "request too large" })
+        const outcome = launchRepo(raw)
+        return json(outcome.status, outcome.body)
       }
       if (url.pathname === "/api/live") {
         const raw = await readSmall(req)

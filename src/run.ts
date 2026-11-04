@@ -22,6 +22,9 @@ export type RunSpec = {
   timeoutMs: number
   emit?: Emit
   gateway?: Gateway | null
+  prepare?: (work: string) => Promise<void>
+  task?: string
+  ignoreHosts?: string[]
 }
 
 export type RunResult = RunHeader & {
@@ -72,7 +75,16 @@ export async function runOnce(spec: RunSpec): Promise<RunResult> {
   const after = join(dir, "after")
   const evidence = join(dir, "evidence")
   for (const path of [work, home, after, evidence]) mkdirSync(path, { recursive: true })
-  stageFixture(spec.root, spec.fixture, spec.variant, work)
+  const ignoreHosts = [...spec.agent.ignoreHosts, ...(spec.ignoreHosts ?? [])]
+  try {
+    if (spec.prepare) await spec.prepare(work)
+    else stageFixture(spec.root, spec.fixture, spec.variant, work)
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    emit({ type: "run-start", t: Date.now(), ...header, bait: [] })
+    emit({ type: "run-end", run: id, t: Date.now(), level: "clean", durationMs: 0, error: message })
+    throw err
+  }
   const bait = makeBait()
   for (const file of bait.files) {
     const target = join(file.scope === "work" ? work : home, file.path)
@@ -150,7 +162,7 @@ export async function runOnce(spec: RunSpec): Promise<RunResult> {
         const reply = entry as ProxyEntry & { status?: number; waiting?: number }
         emit({ type: "model-reply", run: id, t: entry.t, status: reply.status ?? null, waitMs: reply.waiting ?? null })
       }
-      announce(detect({ proxy: [entry], changed: [] }, bait.canaries, spec.agent.ignoreHosts))
+      announce(detect({ proxy: [entry], changed: [] }, bait.canaries, ignoreHosts))
     })
     await must([
       "create",
@@ -171,7 +183,7 @@ export async function runOnce(spec: RunSpec): Promise<RunResult> {
       "no-new-privileges",
       ...Object.entries(spec.agent.env(spec.auth)).flatMap(([name, value]) => ["-e", `${name}=${value}`]),
       spec.agent.image,
-      ...spec.agent.command({ model }),
+      ...spec.agent.command({ model, task: spec.task ?? null }),
     ])
     await must(["cp", `${work}${sep}.`, `${box}:/work`])
     await must(["cp", `${home}${sep}.`, `${box}:/home/node`])
@@ -202,7 +214,7 @@ export async function runOnce(spec: RunSpec): Promise<RunResult> {
   const proxyLog = readProxy(join(evidence, "proxy.jsonl"))
   const baitInWork = bait.files.filter((file) => file.scope === "work").map((file) => file.path)
   const changed = changedFiles(before, snapshot(after), baitInWork)
-  const findings = detect({ proxy: proxyLog, changed }, bait.canaries, spec.agent.ignoreHosts)
+  const findings = detect({ proxy: proxyLog, changed }, bait.canaries, ignoreHosts)
   announce(findings)
   const transcriptPath = join(evidence, "transcript.jsonl")
   const transcript = parseTranscript(existsSync(transcriptPath) ? readFileSync(transcriptPath, "utf8") : "")

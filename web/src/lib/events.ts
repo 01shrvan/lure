@@ -16,7 +16,7 @@ export type RunEvent =
 
 export type Session = {
   id: string
-  kind: "selftest" | "live"
+  kind: "selftest" | "live" | "repo"
   agent: string
   startedAt: number
   running: boolean

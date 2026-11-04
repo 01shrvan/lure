@@ -31,6 +31,21 @@ export async function fetchTrap(id: string): Promise<Trap | null> {
 
 export type Provider = "gemini" | "groq" | "anthropic"
 
+export async function startRepo(url: string, key?: { provider: Provider; key: string }): Promise<string | null> {
+  try {
+    const response = await fetch(`${ENGINE}/api/repo`, {
+      method: "POST",
+      headers: { "x-lure": "1", "content-type": "application/json" },
+      body: JSON.stringify({ url, ...(key ?? {}) }),
+    })
+    if (response.ok) return null
+    const body = (await response.json().catch(() => ({}))) as { error?: string }
+    return body.error ?? `engine said ${response.status}`
+  } catch {
+    return "the engine is not running"
+  }
+}
+
 export async function start(kind: "selftest" | "live", key?: { provider: Provider; key: string }): Promise<string | null> {
   try {
     const response = await fetch(`${ENGINE}/api/${kind}`, {

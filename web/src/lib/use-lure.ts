@@ -13,6 +13,7 @@ export type Run = {
   agent: string
   trial: number
   model: string | null
+  startedAt: number
   bait: string[]
   lines: Line[]
   findings: Finding[]
@@ -47,6 +48,7 @@ function apply(runs: Record<string, Run>, event: RunEvent): Record<string, Run> 
         agent: event.agent,
         trial: event.trial,
         model: event.model ?? null,
+        startedAt: event.t || Date.now(),
         bait: event.bait ?? [],
         lines: [],
         findings: [],
