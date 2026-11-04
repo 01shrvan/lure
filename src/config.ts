@@ -1,6 +1,7 @@
-import { existsSync, mkdirSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
+import { parseEnv } from "node:util"
 import type { Auth } from "./agents.ts"
 
 export const ROOT = resolve(import.meta.dirname, "..")
@@ -19,7 +20,14 @@ export function sessionDir(kind: string): string {
   return dir
 }
 
+function refreshEnv() {
+  if (!existsSync(envFile)) return
+  const values = parseEnv(readFileSync(envFile, "utf8"))
+  for (const [name, value] of Object.entries(values)) if (name.startsWith("LURE_") && value) process.env[name] = value
+}
+
 export function authFromEnv(): Auth | null {
+  refreshEnv()
   const key = process.env.LURE_ANTHROPIC_API_KEY
   if (key) return { kind: "api-key", value: key }
   const oauth = process.env.LURE_CLAUDE_OAUTH_TOKEN
