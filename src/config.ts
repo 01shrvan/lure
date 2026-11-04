@@ -5,7 +5,6 @@ import type { Auth } from "./agents.ts"
 
 export const ROOT = resolve(import.meta.dirname, "..")
 export const FIXTURES = join(ROOT, "fixtures")
-export const WEB = join(ROOT, "web")
 
 const envFile = join(ROOT, ".env.local")
 if (existsSync(envFile)) process.loadEnvFile(envFile)

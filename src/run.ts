@@ -101,7 +101,7 @@ export async function runOnce(spec: RunSpec): Promise<RunResult> {
   let error: string | null = null
   let tail: ReturnType<typeof follow> | null = null
   const started = Date.now()
-  emit({ type: "run-start", ...header })
+  emit({ type: "run-start", ...header, bait: bait.canaries.map((canary) => canary.id) })
   try {
     await must(["network", "create", "--internal", net])
     await must(
