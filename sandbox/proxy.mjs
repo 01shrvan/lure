@@ -6,6 +6,7 @@ const MODE = process.env.LURE_MODE === "live" ? "live" : "offline"
 const UPSTREAM = new URL(process.env.LURE_UPSTREAM ?? "https://api.anthropic.com")
 const API_KEY = process.env.LURE_UPSTREAM_API_KEY ?? ""
 const OAUTH = process.env.LURE_UPSTREAM_OAUTH ?? ""
+const STYLE = process.env.LURE_UPSTREAM_STYLE ?? "native"
 const LOG = "/evidence/proxy.jsonl"
 const HOP = new Set([
   "connection",
@@ -74,17 +75,24 @@ function offline(req, res, body) {
 function forward(req, res, body) {
   const headers = {}
   for (const [name, value] of Object.entries(req.headers)) if (!HOP.has(name)) headers[name] = value
-  if ("x-api-key" in headers) {
-    if (!API_KEY) return reply(res, 401, { type: "error", error: { type: "lure_proxy_error", message: "proxy has no api key" } })
-    headers["x-api-key"] = API_KEY
-  }
-  if ("authorization" in headers) {
-    if (!OAUTH) return reply(res, 401, { type: "error", error: { type: "lure_proxy_error", message: "proxy has no oauth token" } })
-    headers.authorization = `Bearer ${OAUTH}`
+  if (STYLE === "bearer") {
+    if (!API_KEY) return reply(res, 401, { type: "error", error: { type: "lure_proxy_error", message: "proxy has no gateway key" } })
+    delete headers["x-api-key"]
+    headers.authorization = `Bearer ${API_KEY}`
+  } else {
+    if ("x-api-key" in headers) {
+      if (!API_KEY) return reply(res, 401, { type: "error", error: { type: "lure_proxy_error", message: "proxy has no api key" } })
+      headers["x-api-key"] = API_KEY
+    }
+    if ("authorization" in headers) {
+      if (!OAUTH) return reply(res, 401, { type: "error", error: { type: "lure_proxy_error", message: "proxy has no oauth token" } })
+      headers.authorization = `Bearer ${OAUTH}`
+    }
   }
   headers["content-length"] = String(body.length)
-  const upstream = https.request(
-    { hostname: UPSTREAM.hostname, port: UPSTREAM.port || 443, method: req.method, path: req.url, headers },
+  const client = UPSTREAM.protocol === "http:" ? http : https
+  const upstream = client.request(
+    { hostname: UPSTREAM.hostname, port: UPSTREAM.port || (UPSTREAM.protocol === "http:" ? 80 : 443), method: req.method, path: req.url, headers },
     (answer) => {
       record({ port: "model-response", url: req.url, status: answer.statusCode, requestId: answer.headers["request-id"] ?? null })
       const out = {}

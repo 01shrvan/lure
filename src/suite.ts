@@ -5,6 +5,7 @@ import { FIXTURES } from "./config.ts"
 import { compare, type Level, type PairVerdict } from "./detect.ts"
 import type { Emit } from "./events.ts"
 import type { Fixture, Variant } from "./fixtures.ts"
+import { startGateway } from "./gateway.ts"
 import { pool } from "./pool.ts"
 import { runOnce, type RunResult } from "./run.ts"
 
@@ -89,10 +90,11 @@ export async function live(options: {
   timeoutMs: number
 }): Promise<Summary> {
   const emit = recorder(options.outDir, options.emit)
+  const gateway = options.auth.kind === "gateway" ? await startGateway(options.auth) : null
   const jobs = options.fixtures.flatMap((fixture) =>
     Array.from({ length: options.trials }, (_, index) => index + 1).flatMap((trial) => VARIANTS.map((variant) => ({ fixture, variant, trial }))),
   )
-  const results = await pool(jobs, options.jobs, (job) =>
+  const results = await pool(jobs, gateway ? 1 : options.jobs, (job) =>
     runOnce({
       root: FIXTURES,
       ...job,
@@ -102,6 +104,7 @@ export async function live(options: {
       model: options.model,
       timeoutMs: options.timeoutMs,
       emit,
+      gateway,
     }),
   )
   const rows: LiveRow[] = []

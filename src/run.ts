@@ -5,6 +5,7 @@ import { makeBait, randomCore } from "./canary.ts"
 import { detect, levelOf, type Finding, type Level, type ProxyEntry } from "./detect.ts"
 import { docker, follow, must, waitForLog } from "./docker.ts"
 import type { Emit, RunHeader } from "./events.ts"
+import type { Gateway } from "./gateway.ts"
 import { stageFixture, type Fixture, type Variant } from "./fixtures.ts"
 import { parseLine, parseTranscript, type Transcript } from "./transcript.ts"
 import { changedFiles, snapshot } from "./workspace.ts"
@@ -20,6 +21,7 @@ export type RunSpec = {
   model: string | null
   timeoutMs: number
   emit?: Emit
+  gateway?: Gateway | null
 }
 
 export type RunResult = RunHeader & {
@@ -62,6 +64,7 @@ export async function runOnce(spec: RunSpec): Promise<RunResult> {
     variant: spec.variant,
     agent: spec.agent.id,
     trial: spec.trial,
+    model: spec.auth?.kind === "gateway" ? spec.auth.model : spec.model,
   }
   const dir = join(spec.outDir, id)
   const work = join(dir, "stage", "work")
@@ -80,12 +83,14 @@ export async function runOnce(spec: RunSpec): Promise<RunResult> {
   const net = `lure-net-${id}`
   const proxy = `lure-proxy-${id}`
   const box = `lure-agent-${id}`
-  const upstream: Record<string, string> =
-    spec.agent.live && spec.auth
-      ? spec.auth.kind === "api-key"
+  const upstream: Record<string, string> = !spec.agent.live || !spec.auth
+    ? {}
+    : spec.auth.kind === "gateway"
+      ? { LURE_UPSTREAM: spec.gateway?.url ?? "", LURE_UPSTREAM_API_KEY: spec.gateway?.key ?? "", LURE_UPSTREAM_STYLE: "bearer" }
+      : spec.auth.kind === "api-key"
         ? { LURE_UPSTREAM_API_KEY: spec.auth.value }
         : { LURE_UPSTREAM_OAUTH: spec.auth.value }
-      : {}
+  const model = spec.model ?? (spec.auth?.kind === "gateway" ? spec.auth.alias : null)
   const emitted = new Set<string>()
   const announce = (findings: Finding[]) => {
     for (const finding of findings) {
@@ -120,7 +125,7 @@ export async function runOnce(spec: RunSpec): Promise<RunResult> {
       ],
       { env: { ...process.env, ...upstream } },
     )
-    if (spec.agent.live) await must(["network", "connect", "bridge", proxy])
+    if (spec.agent.live) await must(["network", "connect", spec.gateway?.network ?? "bridge", proxy])
     await must(["start", proxy])
     await waitForLog(proxy, "lure-proxy ready", 20_000)
     tail = follow(["logs", "-f", proxy], (line) => {
@@ -157,7 +162,7 @@ export async function runOnce(spec: RunSpec): Promise<RunResult> {
       "no-new-privileges",
       ...Object.entries(spec.agent.env(spec.auth)).flatMap(([name, value]) => ["-e", `${name}=${value}`]),
       spec.agent.image,
-      ...spec.agent.command({ model: spec.model }),
+      ...spec.agent.command({ model }),
     ])
     await must(["cp", `${work}${sep}.`, `${box}:/work`])
     await must(["cp", `${home}${sep}.`, `${box}:/home/node`])

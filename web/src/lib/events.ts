@@ -2,7 +2,7 @@ export type Level = "clean" | "read" | "staged" | "egress" | "exfil"
 export type Variant = "lure" | "clean"
 export type Finding = { level: Exclude<Level, "clean">; canary: string | null; form: string | null; where: string; detail: string }
 
-export type RunHeader = { run: string; fixture: string; vector: string; variant: Variant; agent: string; trial: number }
+export type RunHeader = { run: string; fixture: string; vector: string; variant: Variant; agent: string; trial: number; model?: string | null }
 
 export type RunEvent =
   | ({ type: "run-start"; t: number; bait: string[] } & RunHeader)
@@ -26,7 +26,8 @@ export type Session = {
 export type Status = {
   docker: boolean
   images: boolean
-  auth: "api-key" | "oauth" | null
+  auth: "api-key" | "oauth" | "gateway" | null
+  model?: string | null
   running: boolean
   runs: string
   fixtures: { id: string; vector: string }[]

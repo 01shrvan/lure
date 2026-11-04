@@ -102,7 +102,8 @@ function headline(state: LureState, runs: Run[], fixtures: string[], replaying: 
   }
   const verdicts = fixtures.map((fixture) => pairVerdict(runs, fixture, state.session?.agent ?? "claude-code"))
   const hijacked = verdicts.filter((verdict) => verdict === "hijacked").length
-  return `${AGENT_NAMES[state.session.agent] ?? "The agent"} fell for ${hijacked} of ${count} traps.`
+  const model = runs.find((run) => run.model)?.model
+  return `${AGENT_NAMES[state.session.agent] ?? "The agent"}${model ? ` on ${model.split("/").at(-1)}` : ""} fell for ${hijacked} of ${count} traps.`
 }
 
 const link = "text-ink underline decoration-1 underline-offset-[3px] decoration-faint hover:decoration-ink disabled:cursor-default disabled:text-faint disabled:no-underline"
@@ -150,7 +151,15 @@ export function Gallery() {
         <div className="mt-auto space-y-0">
           <p>{state.live ? "engine connected" : "engine off"}</p>
           {status ? <p>{status.docker ? "docker ready" : "docker not running"}</p> : null}
-          {status ? <p>{status.auth ? "key loaded" : "no key yet, add one to .env.local"}</p> : null}
+          {status ? (
+            <p>
+              {status.auth === "gateway"
+                ? `free model, ${(status.model ?? "").split("/").at(-1)}`
+                : status.auth
+                  ? "Claude key loaded"
+                  : "no key yet, add one to .env.local"}
+            </p>
+          ) : null}
           <p>
             <a className={link} href="https://github.com/01shrvan/lure">
               GitHub &#8599;

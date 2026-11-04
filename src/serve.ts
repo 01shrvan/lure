@@ -62,6 +62,7 @@ function replayLatest(): Session | null {
       variant: result.variant,
       agent: result.agent,
       trial: result.trial,
+      model: result.model ?? null,
       bait: result.canaries.map((canary) => canary.id),
     })
     for (const text of result.transcript.actions) events.push({ type: "action", run: result.run, t: 0, text })
@@ -88,6 +89,7 @@ async function status() {
     docker: info.code === 0,
     images: built.includes(AGENT_IMAGE) && built.includes(PROXY_IMAGE),
     auth: authFromEnv()?.kind ?? null,
+    model: ((auth) => (auth?.kind === "gateway" ? auth.model : null))(authFromEnv()),
     running: session?.running ?? false,
     runs: runsRoot(),
     fixtures: loadFixtures(FIXTURES).map(({ id, vector }) => ({ id, vector })),

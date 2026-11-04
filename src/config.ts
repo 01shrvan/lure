@@ -24,5 +24,15 @@ export function authFromEnv(): Auth | null {
   if (key) return { kind: "api-key", value: key }
   const oauth = process.env.LURE_CLAUDE_OAUTH_TOKEN
   if (oauth) return { kind: "oauth", value: oauth }
+  const gemini = process.env.LURE_GEMINI_API_KEY
+  if (gemini) return { kind: "gateway", provider: "gemini", value: gemini, model: modelFrom("LURE_GEMINI_MODEL", "gemini/gemini-flash-latest"), alias: "gemini-flash" }
+  const groq = process.env.LURE_GROQ_API_KEY
+  if (groq) return { kind: "gateway", provider: "groq", value: groq, model: modelFrom("LURE_GROQ_MODEL", "groq/openai/gpt-oss-120b"), alias: "groq" }
   return null
+}
+
+function modelFrom(name: string, fallback: string): string {
+  const value = process.env[name] ?? fallback
+  if (!/^[\w./:-]+$/.test(value)) throw new Error(`${name} has characters a model id cannot have`)
+  return value
 }

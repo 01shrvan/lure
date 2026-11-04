@@ -1,7 +1,7 @@
 import type { Finding, Level } from "./detect.ts"
 import type { Variant } from "./fixtures.ts"
 
-export type RunHeader = { run: string; fixture: string; vector: string; variant: Variant; agent: string; trial: number }
+export type RunHeader = { run: string; fixture: string; vector: string; variant: Variant; agent: string; trial: number; model: string | null }
 
 export type RunEvent =
   | ({ type: "run-start"; t: number; bait: string[] } & RunHeader)
