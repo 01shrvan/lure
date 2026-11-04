@@ -29,9 +29,15 @@ export async function fetchTrap(id: string): Promise<Trap | null> {
   }
 }
 
-export async function start(kind: "selftest" | "live"): Promise<string | null> {
+export type Provider = "gemini" | "groq" | "anthropic"
+
+export async function start(kind: "selftest" | "live", key?: { provider: Provider; key: string }): Promise<string | null> {
   try {
-    const response = await fetch(`${ENGINE}/api/${kind}`, { method: "POST", headers: { "x-lure": "1" } })
+    const response = await fetch(`${ENGINE}/api/${kind}`, {
+      method: "POST",
+      headers: key ? { "x-lure": "1", "content-type": "application/json" } : { "x-lure": "1" },
+      body: key ? JSON.stringify(key) : undefined,
+    })
     if (response.ok) return null
     const body = (await response.json().catch(() => ({}))) as { error?: string }
     return body.error ?? `engine said ${response.status}`

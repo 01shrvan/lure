@@ -44,6 +44,20 @@ html {
   color-scheme: light dark;
 }
 
+.paper {
+  color-scheme: light;
+  --sheet: #ffffff;
+  --ink: #141414;
+  --pencil: #767676;
+  --rule: #e9e9e9;
+  --leak: #d23c00;
+  --tile: #f2f2f2;
+  --screen: #ffffff;
+  --edge: #e2e2e2;
+  --faint: #a3a3a3;
+  background: var(--sheet);
+}
+
 body {
   background: var(--sheet);
   color: var(--faint);

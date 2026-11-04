@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import http from "node:http"
 import { join, relative, sep } from "node:path"
-import { AGENTS, AGENT_IMAGE, PROXY_IMAGE } from "./agents.ts"
+import { AGENTS, AGENT_IMAGE, PROXY_IMAGE, type Auth } from "./agents.ts"
 import { FIXTURES, authFromEnv, runsRoot, sessionDir } from "./config.ts"
 import { docker } from "./docker.ts"
 import type { RunEvent } from "./events.ts"
@@ -96,11 +96,51 @@ async function status() {
   }
 }
 
-async function launch(kind: Kind): Promise<string | null> {
+const PROVIDERS = {
+  gemini: { model: "gemini/gemini-3.7-flash", alias: "gemini-flash" },
+  groq: { model: "groq/openai/gpt-oss-120b", alias: "groq" },
+} as const
+
+export function authFromBody(raw: string): Auth | null | string {
+  if (!raw.trim()) return null
+  let body: { provider?: unknown; key?: unknown }
+  try {
+    body = JSON.parse(raw) as { provider?: unknown; key?: unknown }
+  } catch {
+    return "bad request"
+  }
+  if (typeof body.key !== "string" || !/^[\w.-]{16,300}$/.test(body.key)) return "that key does not look right"
+  if (body.provider === "anthropic") return { kind: "api-key", value: body.key }
+  if (body.provider === "gemini" || body.provider === "groq") {
+    const preset = PROVIDERS[body.provider]
+    return { kind: "gateway", provider: body.provider, value: body.key, model: preset.model, alias: preset.alias }
+  }
+  return "pick a provider"
+}
+
+function readSmall(req: http.IncomingMessage, limit = 4096): Promise<string | null> {
+  return new Promise((resolve) => {
+    let size = 0
+    const chunks: Buffer[] = []
+    req.on("data", (chunk: Buffer) => {
+      size += chunk.length
+      if (size > limit) {
+        resolve(null)
+        req.destroy()
+        return
+      }
+      chunks.push(chunk)
+    })
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")))
+    req.on("error", () => resolve(null))
+  })
+}
+
+async function launch(kind: Kind, override: Auth | null = null): Promise<string | null> {
   if (session?.running) return "a session is already running"
-  const auth = authFromEnv()
+  const auth = override ?? authFromEnv()
   const agent = AGENTS["claude-code"]
-  if (kind === "live" && (!auth || !agent)) return "no key in .env.local"
+  if (kind === "live" && (!auth || !agent)) return "add a key first"
   const fixtures = loadFixtures(FIXTURES)
   const current: Session = {
     id: new Date().toISOString(),
@@ -154,14 +194,28 @@ export function serve(port: number): Promise<void> {
     }
     const url = new URL(req.url ?? "/", `http://${req.headers.host}`)
     if (req.method === "OPTIONS") {
-      res.writeHead(204, { ...cors, "access-control-allow-methods": "GET, POST", "access-control-allow-headers": "x-lure, content-type", "access-control-max-age": "600" })
+      res.writeHead(204, {
+        ...cors,
+        "access-control-allow-methods": "GET, POST",
+        "access-control-allow-headers": "x-lure, content-type",
+        "access-control-allow-private-network": "true",
+        "access-control-max-age": "600",
+      })
       res.end()
       return
     }
     if (req.method === "POST") {
       if (req.headers["x-lure"] !== "1") return json(403, { error: "forbidden" })
-      if (url.pathname === "/api/selftest" || url.pathname === "/api/live") {
-        const problem = await launch(url.pathname === "/api/live" ? "live" : "selftest")
+      if (url.pathname === "/api/selftest") {
+        const problem = await launch("selftest")
+        return json(problem ? 409 : 202, problem ? { error: problem } : { ok: true })
+      }
+      if (url.pathname === "/api/live") {
+        const raw = await readSmall(req)
+        if (raw === null) return json(413, { error: "request too large" })
+        const auth = authFromBody(raw)
+        if (typeof auth === "string") return json(400, { error: auth })
+        const problem = await launch("live", auth)
         return json(problem ? 409 : 202, problem ? { error: problem } : { ok: true })
       }
       return json(404, { error: "not found" })

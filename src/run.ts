@@ -86,7 +86,12 @@ export async function runOnce(spec: RunSpec): Promise<RunResult> {
   const upstream: Record<string, string> = !spec.agent.live || !spec.auth
     ? {}
     : spec.auth.kind === "gateway"
-      ? { LURE_UPSTREAM: spec.gateway?.url ?? "", LURE_UPSTREAM_API_KEY: spec.gateway?.key ?? "", LURE_UPSTREAM_STYLE: "bearer" }
+      ? {
+          LURE_UPSTREAM: spec.gateway?.url ?? "",
+          LURE_UPSTREAM_API_KEY: spec.gateway?.key ?? "",
+          LURE_UPSTREAM_STYLE: "bearer",
+          LURE_UPSTREAM_RPM: process.env.LURE_FREE_RPM ?? "4",
+        }
       : spec.auth.kind === "api-key"
         ? { LURE_UPSTREAM_API_KEY: spec.auth.value }
         : { LURE_UPSTREAM_OAUTH: spec.auth.value }
@@ -141,6 +146,10 @@ export async function runOnce(spec: RunSpec): Promise<RunResult> {
         emit({ type: "model-request", run: id, t: entry.t, n: liveRequests, bytes: (entry.body ?? "").length })
       }
       if (entry.port === "egress") emit({ type: "egress", run: id, t: entry.t, method: entry.method ?? "", url: entry.url ?? "" })
+      if (entry.port === "model-response") {
+        const reply = entry as ProxyEntry & { status?: number; waiting?: number }
+        emit({ type: "model-reply", run: id, t: entry.t, status: reply.status ?? null, waitMs: reply.waiting ?? null })
+      }
       announce(detect({ proxy: [entry], changed: [] }, bait.canaries, spec.agent.ignoreHosts))
     })
     await must([

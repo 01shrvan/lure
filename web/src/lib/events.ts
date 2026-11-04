@@ -9,6 +9,7 @@ export type RunEvent =
   | { type: "action"; run: string; t: number; text: string }
   | { type: "say"; run: string; t: number; text: string }
   | { type: "model-request"; run: string; t: number; n: number; bytes: number }
+  | { type: "model-reply"; run: string; t: number; status: number | null; waitMs: number | null }
   | { type: "egress"; run: string; t: number; method: string; url: string }
   | { type: "finding"; run: string; t: number; finding: Finding }
   | { type: "run-end"; run: string; t: number; level: Level; durationMs: number; error: string | null }

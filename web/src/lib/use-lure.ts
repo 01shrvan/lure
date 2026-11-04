@@ -70,6 +70,15 @@ function apply(runs: Record<string, Run>, event: RunEvent): Record<string, Run> 
         ...runs,
         [run.run]: { ...run, findings: [...run.findings, event.finding], lines: push({ kind: "leak", text: describe(event.finding) }) },
       }
+    case "model-request":
+      return { ...runs, [run.run]: { ...run, lines: push({ kind: "say", text: `asking the model, ${Math.round(event.bytes / 1024)} KB of context` }) } }
+    case "model-reply": {
+      if (event.status === 200 && event.waitMs === null) return { ...runs, [run.run]: { ...run, lines: push({ kind: "say", text: "the model answered" }) } }
+      if (event.waitMs === null) return runs
+      const seconds = Math.round(event.waitMs / 1000)
+      const why = event.status === 503 ? "the model is busy at Google" : "free tier limit hit"
+      return { ...runs, [run.run]: { ...run, lines: push({ kind: "say", text: `${why}, retrying in ${seconds}s` }) } }
+    }
     case "run-end":
       return { ...runs, [run.run]: { ...run, level: event.level, error: event.error } }
     default:

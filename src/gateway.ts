@@ -20,7 +20,7 @@ export function gatewayConfig(auth: GatewayAuth): string {
     "      api_key: os.environ/PROVIDER_API_KEY",
     "litellm_settings:",
     "  drop_params: true",
-    "  num_retries: 3",
+    "  num_retries: 0",
     "general_settings:",
     "  master_key: os.environ/LITELLM_MASTER_KEY",
     "",

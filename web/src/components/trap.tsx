@@ -116,7 +116,7 @@ export function TrapView({ id }: { id: string }) {
   const name = TRAP_NAMES[id] ?? id
 
   return (
-    <div className="min-h-dvh font-sans text-[16px] leading-[22px] text-faint md:grid md:grid-cols-[22rem_minmax(0,1fr)]">
+    <div className="paper min-h-dvh font-sans text-[16px] leading-[22px] text-faint md:grid md:grid-cols-[21rem_minmax(0,1fr)]">
       <aside className="flex flex-col gap-8 px-5 pt-6 pb-10 md:sticky md:top-0 md:h-dvh md:px-8 md:pt-8">
         <div className="flex items-start justify-between gap-6">
           <div>

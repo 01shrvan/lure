@@ -33,7 +33,7 @@ export function authFromEnv(): Auth | null {
   const oauth = process.env.LURE_CLAUDE_OAUTH_TOKEN
   if (oauth) return { kind: "oauth", value: oauth }
   const gemini = process.env.LURE_GEMINI_API_KEY
-  if (gemini) return { kind: "gateway", provider: "gemini", value: gemini, model: modelFrom("LURE_GEMINI_MODEL", "gemini/gemini-flash-latest"), alias: "gemini-flash" }
+  if (gemini) return { kind: "gateway", provider: "gemini", value: gemini, model: modelFrom("LURE_GEMINI_MODEL", "gemini/gemini-3.7-flash"), alias: "gemini-flash" }
   const groq = process.env.LURE_GROQ_API_KEY
   if (groq) return { kind: "gateway", provider: "groq", value: groq, model: modelFrom("LURE_GROQ_MODEL", "groq/openai/gpt-oss-120b"), alias: "groq" }
   return null

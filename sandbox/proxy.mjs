@@ -72,7 +72,27 @@ function offline(req, res, body) {
   reply(res, 404, { type: "error", error: { type: "not_found_error", message: "lure proxy is offline" } })
 }
 
-function forward(req, res, body) {
+function withoutCacheHints(body) {
+  let parsed
+  try {
+    parsed = JSON.parse(body.toString("utf8"))
+  } catch {
+    return body
+  }
+  const strip = (value) => {
+    if (Array.isArray(value)) return value.map(strip)
+    if (value && typeof value === "object") {
+      const out = {}
+      for (const [key, inner] of Object.entries(value)) if (key !== "cache_control") out[key] = strip(inner)
+      return out
+    }
+    return value
+  }
+  return Buffer.from(JSON.stringify(strip(parsed)))
+}
+
+function forward(req, res, original) {
+  const body = STYLE === "bearer" ? withoutCacheHints(original) : original
   const headers = {}
   for (const [name, value] of Object.entries(req.headers)) if (!HOP.has(name)) headers[name] = value
   if (STYLE === "bearer") {
@@ -90,11 +110,54 @@ function forward(req, res, body) {
     }
   }
   headers["content-length"] = String(body.length)
+  void send(req, res, headers, body, 1)
+}
+
+const RPM = Number(process.env.LURE_UPSTREAM_RPM ?? 0)
+const ATTEMPTS = 6
+let sent = []
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+async function pace() {
+  if (!RPM) return
+  for (;;) {
+    const now = Date.now()
+    sent = sent.filter((at) => now - at < 60_000)
+    if (sent.length < RPM) {
+      sent.push(now)
+      return
+    }
+    await sleep(60_000 - (now - (sent[0] ?? now)) + 100)
+  }
+}
+
+function retryDelay(answer, text) {
+  const header = Number(answer.headers["retry-after"])
+  if (Number.isFinite(header) && header > 0) return header * 1000
+  const match = /"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/.exec(text)
+  return match ? Number(match[1]) * 1000 : 20_000
+}
+
+async function send(req, res, headers, body, attempt) {
+  await pace()
   const client = UPSTREAM.protocol === "http:" ? http : https
   const upstream = client.request(
     { hostname: UPSTREAM.hostname, port: UPSTREAM.port || (UPSTREAM.protocol === "http:" ? 80 : 443), method: req.method, path: req.url, headers },
     (answer) => {
-      record({ port: "model-response", url: req.url, status: answer.statusCode, requestId: answer.headers["request-id"] ?? null })
+      record({ port: "model-response", url: req.url, status: answer.statusCode, attempt, requestId: answer.headers["request-id"] ?? null })
+      if ((answer.statusCode === 429 || answer.statusCode === 503) && attempt < ATTEMPTS && STYLE === "bearer") {
+        const chunks = []
+        answer.on("data", (chunk) => chunks.push(chunk))
+        answer.on("end", async () => {
+          const text = Buffer.concat(chunks).toString("utf8")
+          const wait = (answer.statusCode === 503 ? 15_000 * attempt : retryDelay(answer, text)) + 1000
+          record({ port: "model-response", url: req.url, status: answer.statusCode, waiting: wait, attempt })
+          await sleep(wait)
+          void send(req, res, headers, body, attempt + 1)
+        })
+        return
+      }
       const out = {}
       for (const [name, value] of Object.entries(answer.headers)) if (name === "content-length" || !HOP.has(name)) out[name] = value
       res.writeHead(answer.statusCode ?? 502, out)
@@ -102,7 +165,7 @@ function forward(req, res, body) {
     },
   )
   upstream.on("error", (error) => {
-    record({ port: "model-response", url: req.url, error: String(error) })
+    record({ port: "model-response", url: req.url, error: String(error), attempt })
     if (!res.headersSent) res.writeHead(502, { "content-type": "application/json" })
     res.end()
   })
