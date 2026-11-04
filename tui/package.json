@@ -1,0 +1,11 @@
+{
+  "name": "lure-tui",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "watch": "bun watch.ts"
+  },
+  "dependencies": {
+    "@opentui/core": "0.8.2"
+  }
+}
