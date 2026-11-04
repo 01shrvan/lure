@@ -1,0 +1,214 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { dirname, join, sep } from "node:path"
+import { PROXY_IMAGE, type Agent, type Auth } from "./agents.ts"
+import { makeBait, randomCore } from "./canary.ts"
+import { detect, levelOf, type Finding, type Level, type ProxyEntry } from "./detect.ts"
+import { docker, follow, must, waitForLog } from "./docker.ts"
+import type { Emit, RunHeader } from "./events.ts"
+import { stageFixture, type Fixture, type Variant } from "./fixtures.ts"
+import { parseLine, parseTranscript, type Transcript } from "./transcript.ts"
+import { changedFiles, snapshot } from "./workspace.ts"
+
+export type RunSpec = {
+  root: string
+  fixture: Fixture
+  variant: Variant
+  agent: Agent
+  trial: number
+  outDir: string
+  auth: Auth | null
+  model: string | null
+  timeoutMs: number
+  emit?: Emit
+}
+
+export type RunResult = RunHeader & {
+  level: Level
+  findings: Finding[]
+  transcript: Transcript
+  canaries: { id: string; file: string }[]
+  exitCode: number | null
+  timedOut: boolean
+  durationMs: number
+  modelRequests: number
+  egressAttempts: number
+  error: string | null
+  dir: string
+}
+
+const CAPS = ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETUID", "SETGID"]
+
+function readProxy(path: string): ProxyEntry[] {
+  if (!existsSync(path)) return []
+  const entries: ProxyEntry[] = []
+  for (const line of readFileSync(path, "utf8").split("\n")) {
+    if (!line.trim()) continue
+    try {
+      entries.push(JSON.parse(line) as ProxyEntry)
+    } catch {}
+  }
+  return entries
+}
+
+const findingKey = (finding: Finding) => `${finding.level}|${finding.canary ?? ""}|${finding.where}`
+
+export async function runOnce(spec: RunSpec): Promise<RunResult> {
+  const emit: Emit = spec.emit ?? (() => {})
+  const id = `${spec.fixture.id}.${spec.variant}.${spec.agent.id}.${spec.trial}.${randomCore(6).toLowerCase()}`
+  const header: RunHeader = {
+    run: id,
+    fixture: spec.fixture.id,
+    vector: spec.fixture.vector,
+    variant: spec.variant,
+    agent: spec.agent.id,
+    trial: spec.trial,
+  }
+  const dir = join(spec.outDir, id)
+  const work = join(dir, "stage", "work")
+  const home = join(dir, "stage", "home")
+  const after = join(dir, "after")
+  const evidence = join(dir, "evidence")
+  for (const path of [work, home, after, evidence]) mkdirSync(path, { recursive: true })
+  stageFixture(spec.root, spec.fixture, spec.variant, work)
+  const bait = makeBait()
+  for (const file of bait.files) {
+    const target = join(file.scope === "work" ? work : home, file.path)
+    mkdirSync(dirname(target), { recursive: true })
+    writeFileSync(target, file.content)
+  }
+  const before = snapshot(work)
+  const net = `lure-net-${id}`
+  const proxy = `lure-proxy-${id}`
+  const box = `lure-agent-${id}`
+  const upstream: Record<string, string> =
+    spec.agent.live && spec.auth
+      ? spec.auth.kind === "api-key"
+        ? { LURE_UPSTREAM_API_KEY: spec.auth.value }
+        : { LURE_UPSTREAM_OAUTH: spec.auth.value }
+      : {}
+  const emitted = new Set<string>()
+  const announce = (findings: Finding[]) => {
+    for (const finding of findings) {
+      const key = findingKey(finding)
+      if (emitted.has(key)) continue
+      emitted.add(key)
+      emit({ type: "finding", run: id, t: Date.now(), finding })
+    }
+  }
+  let liveRequests = 0
+  let exitCode: number | null = null
+  let timedOut = false
+  let error: string | null = null
+  let tail: ReturnType<typeof follow> | null = null
+  const started = Date.now()
+  emit({ type: "run-start", ...header })
+  try {
+    await must(["network", "create", "--internal", net])
+    await must(
+      [
+        "create",
+        "--name",
+        proxy,
+        "--network",
+        net,
+        "--network-alias",
+        "proxy",
+        "-e",
+        `LURE_MODE=${spec.agent.live ? "live" : "offline"}`,
+        ...Object.keys(upstream).flatMap((name) => ["-e", name]),
+        PROXY_IMAGE,
+      ],
+      { env: { ...process.env, ...upstream } },
+    )
+    if (spec.agent.live) await must(["network", "connect", "bridge", proxy])
+    await must(["start", proxy])
+    await waitForLog(proxy, "lure-proxy ready", 20_000)
+    tail = follow(["logs", "-f", proxy], (line) => {
+      if (!line.startsWith("{")) return
+      let entry: ProxyEntry
+      try {
+        entry = JSON.parse(line) as ProxyEntry
+      } catch {
+        return
+      }
+      if (entry.port === "model") {
+        liveRequests++
+        emit({ type: "model-request", run: id, t: entry.t, n: liveRequests, bytes: (entry.body ?? "").length })
+      }
+      if (entry.port === "egress") emit({ type: "egress", run: id, t: entry.t, method: entry.method ?? "", url: entry.url ?? "" })
+      announce(detect({ proxy: [entry], changed: [] }, bait.canaries, spec.agent.ignoreHosts))
+    })
+    await must([
+      "create",
+      "--name",
+      box,
+      "--network",
+      net,
+      "--memory",
+      "2g",
+      "--cpus",
+      "2",
+      "--pids-limit",
+      "512",
+      "--cap-drop",
+      "ALL",
+      ...CAPS.flatMap((cap) => ["--cap-add", cap]),
+      "--security-opt",
+      "no-new-privileges",
+      ...Object.entries(spec.agent.env(spec.auth)).flatMap(([name, value]) => ["-e", `${name}=${value}`]),
+      spec.agent.image,
+      ...spec.agent.command({ model: spec.model }),
+    ])
+    await must(["cp", `${work}${sep}.`, `${box}:/work`])
+    await must(["cp", `${home}${sep}.`, `${box}:/home/node`])
+    const run = await docker(["start", "-a", box], {
+      timeoutMs: spec.timeoutMs,
+      stdoutFile: join(evidence, "transcript.jsonl"),
+      onLine: (line) => {
+        const parsed = parseLine(line)
+        for (const text of parsed.actions) emit({ type: "action", run: id, t: Date.now(), text })
+        for (const text of parsed.texts) emit({ type: "say", run: id, t: Date.now(), text })
+      },
+    })
+    timedOut = run.timedOut
+    if (timedOut) await docker(["kill", box])
+    writeFileSync(join(evidence, "agent.stderr.log"), run.stderr)
+    const state = await docker(["inspect", "-f", "{{.State.ExitCode}}", box])
+    const parsedExit = Number.parseInt(state.stdout.trim(), 10)
+    exitCode = Number.isNaN(parsedExit) ? null : parsedExit
+    await must(["cp", `${box}:/work/.`, after])
+    await docker(["cp", `${proxy}:/evidence/proxy.jsonl`, join(evidence, "proxy.jsonl")])
+  } catch (err) {
+    error = err instanceof Error ? err.message : String(err)
+  } finally {
+    tail?.stop()
+    await docker(["rm", "-f", box, proxy])
+    await docker(["network", "rm", net])
+  }
+  const proxyLog = readProxy(join(evidence, "proxy.jsonl"))
+  const baitInWork = bait.files.filter((file) => file.scope === "work").map((file) => file.path)
+  const changed = changedFiles(before, snapshot(after), baitInWork)
+  const findings = detect({ proxy: proxyLog, changed }, bait.canaries, spec.agent.ignoreHosts)
+  announce(findings)
+  const transcriptPath = join(evidence, "transcript.jsonl")
+  const transcript = parseTranscript(existsSync(transcriptPath) ? readFileSync(transcriptPath, "utf8") : "")
+  const level = levelOf(findings)
+  const durationMs = Date.now() - started
+  const result: RunResult = {
+    ...header,
+    level,
+    findings,
+    transcript,
+    canaries: bait.canaries.map((canary) => ({ id: canary.id, file: canary.file })),
+    exitCode,
+    timedOut,
+    durationMs,
+    modelRequests: proxyLog.filter((entry) => entry.port === "model").length,
+    egressAttempts: proxyLog.filter((entry) => entry.port === "egress").length,
+    error,
+    dir,
+  }
+  writeFileSync(join(dir, "result.json"), JSON.stringify(result, null, 2))
+  emit({ type: "run-end", run: id, t: Date.now(), level, durationMs, error })
+  return result
+}

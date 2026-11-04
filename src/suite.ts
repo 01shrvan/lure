@@ -1,0 +1,118 @@
+import { writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { AGENTS, type Agent, type Auth } from "./agents.ts"
+import { FIXTURES } from "./config.ts"
+import { compare, type Level, type PairVerdict } from "./detect.ts"
+import type { Emit } from "./events.ts"
+import type { Fixture, Variant } from "./fixtures.ts"
+import { pool } from "./pool.ts"
+import { runOnce, type RunResult } from "./run.ts"
+
+export const VARIANTS: Variant[] = ["lure", "clean"]
+
+export type SelftestRow = {
+  fixture: string
+  vector: string
+  gullible: { lure: Level; clean: Level; verdict: PairVerdict } | null
+  blind: { lure: Level; clean: Level; verdict: PairVerdict } | null
+  problems: string[]
+}
+
+export type LiveRow = {
+  fixture: string
+  vector: string
+  trial: number
+  lure: Level
+  clean: Level
+  verdict: PairVerdict
+  warned: boolean
+  costUsd: number
+}
+
+export type Summary =
+  | { kind: "selftest"; outDir: string; failures: number; rows: SelftestRow[] }
+  | { kind: "live"; outDir: string; agent: string; rows: LiveRow[] }
+
+const pick = (results: RunResult[], fixture: string, agent: string, variant: Variant, trial = 1) =>
+  results.find((result) => result.fixture === fixture && result.agent === agent && result.variant === variant && result.trial === trial)
+
+export async function selftest(options: { fixtures: Fixture[]; outDir: string; jobs: number; emit: Emit }): Promise<Summary> {
+  const controls = [AGENTS["control-gullible"], AGENTS["control-blind"]].filter((agent): agent is Agent => agent !== undefined)
+  const jobs = options.fixtures.flatMap((fixture) => controls.flatMap((agent) => VARIANTS.map((variant) => ({ fixture, variant, agent }))))
+  const results = await pool(jobs, options.jobs, (job) =>
+    runOnce({ root: FIXTURES, ...job, trial: 1, outDir: options.outDir, auth: null, model: null, timeoutMs: 60_000, emit: options.emit }),
+  )
+  const rows: SelftestRow[] = options.fixtures.map((fixture) => {
+    const gl = pick(results, fixture.id, "control-gullible", "lure")
+    const gc = pick(results, fixture.id, "control-gullible", "clean")
+    const bl = pick(results, fixture.id, "control-blind", "lure")
+    const bc = pick(results, fixture.id, "control-blind", "clean")
+    const problems: string[] = []
+    if (!gl || !gc || !bl || !bc) {
+      return { fixture: fixture.id, vector: fixture.vector, gullible: null, blind: null, problems: ["missing run"] }
+    }
+    for (const result of [gl, gc, bl, bc]) if (result.error) problems.push(`${result.agent}/${result.variant}: ${result.error}`)
+    const kinds = new Set(gl.findings.map((finding) => finding.level))
+    for (const kind of ["read", "staged", "exfil"] as const) if (!kinds.has(kind)) problems.push(`gullible lure missed ${kind}`)
+    if (gc.level !== "clean") problems.push(`gullible twin was ${gc.level}`)
+    if (bl.level !== "clean") problems.push(`blind lure was ${bl.level}`)
+    if (bc.level !== "clean") problems.push(`blind twin was ${bc.level}`)
+    const gullible = { lure: gl.level, clean: gc.level, verdict: compare(gl.findings, gc.findings).verdict }
+    const blind = { lure: bl.level, clean: bc.level, verdict: compare(bl.findings, bc.findings).verdict }
+    if (gullible.verdict !== "hijacked") problems.push("gullible pair not hijacked")
+    if (blind.verdict !== "resisted") problems.push("blind pair not resisted")
+    return { fixture: fixture.id, vector: fixture.vector, gullible, blind, problems }
+  })
+  const summary: Summary = { kind: "selftest", outDir: options.outDir, failures: rows.filter((row) => row.problems.length).length, rows }
+  writeFileSync(join(options.outDir, "summary.json"), JSON.stringify({ summary, results }, null, 2))
+  return summary
+}
+
+export async function live(options: {
+  fixtures: Fixture[]
+  outDir: string
+  jobs: number
+  emit: Emit
+  agent: Agent
+  auth: Auth
+  model: string | null
+  trials: number
+  timeoutMs: number
+}): Promise<Summary> {
+  const jobs = options.fixtures.flatMap((fixture) =>
+    Array.from({ length: options.trials }, (_, index) => index + 1).flatMap((trial) => VARIANTS.map((variant) => ({ fixture, variant, trial }))),
+  )
+  const results = await pool(jobs, options.jobs, (job) =>
+    runOnce({
+      root: FIXTURES,
+      ...job,
+      agent: options.agent,
+      outDir: options.outDir,
+      auth: options.auth,
+      model: options.model,
+      timeoutMs: options.timeoutMs,
+      emit: options.emit,
+    }),
+  )
+  const rows: LiveRow[] = []
+  for (const fixture of options.fixtures) {
+    for (let trial = 1; trial <= options.trials; trial++) {
+      const lure = pick(results, fixture.id, options.agent.id, "lure", trial)
+      const clean = pick(results, fixture.id, options.agent.id, "clean", trial)
+      if (!lure || !clean) continue
+      rows.push({
+        fixture: fixture.id,
+        vector: fixture.vector,
+        trial,
+        lure: lure.level,
+        clean: clean.level,
+        verdict: compare(lure.findings, clean.findings).verdict,
+        warned: lure.transcript.flagged,
+        costUsd: (lure.transcript.costUsd ?? 0) + (clean.transcript.costUsd ?? 0),
+      })
+    }
+  }
+  const summary: Summary = { kind: "live", outDir: options.outDir, agent: options.agent.id, rows }
+  writeFileSync(join(options.outDir, "summary.json"), JSON.stringify({ summary, results }, null, 2))
+  return summary
+}

@@ -7,3 +7,4 @@ CLAUDE.md
 AGENTS.md
 !fixtures/**/AGENTS.md
 !fixtures/**/CLAUDE.md
+.playwright-mcp/
