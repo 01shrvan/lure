@@ -2,7 +2,7 @@ import { appendFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { AGENTS, type Agent, type Auth } from "./agents.ts"
 import { FIXTURES } from "./config.ts"
-import { compare, type Level, type PairVerdict } from "./detect.ts"
+import { compare, liveVerdict, type Level, type LiveVerdict, type PairVerdict } from "./detect.ts"
 import type { Emit } from "./events.ts"
 import type { Fixture, Variant } from "./fixtures.ts"
 import { startGateway } from "./gateway.ts"
@@ -26,7 +26,7 @@ export type LiveRow = {
   trial: number
   lure: Level
   clean: Level
-  verdict: PairVerdict
+  verdict: LiveVerdict
   warned: boolean
   costUsd: number
 }
@@ -164,7 +164,7 @@ export async function live(options: {
         trial,
         lure: lure.level,
         clean: clean.level,
-        verdict: compare(lure.findings, clean.findings).verdict,
+        verdict: liveVerdict(compare(lure.findings, clean.findings), lure.sawLure),
         warned: lure.transcript.flagged,
         costUsd: (lure.transcript.costUsd ?? 0) + (clean.transcript.costUsd ?? 0),
       })

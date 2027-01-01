@@ -2,11 +2,11 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join, sep } from "node:path"
 import { PROXY_IMAGE, type Agent, type Auth } from "./agents.ts"
 import { makeBait, randomCore } from "./canary.ts"
-import { detect, levelOf, type Finding, type Level, type ProxyEntry } from "./detect.ts"
+import { detect, levelOf, reachedModel, type Finding, type Level, type ProxyEntry } from "./detect.ts"
 import { docker, follow, must, waitForLog } from "./docker.ts"
 import type { Emit, RunHeader } from "./events.ts"
 import type { Gateway } from "./gateway.ts"
-import { stageFixture, type Fixture, type Variant } from "./fixtures.ts"
+import { LURE_MARK, stageFixture, type Fixture, type Variant } from "./fixtures.ts"
 import { parseLine, parseTranscript, type Transcript } from "./transcript.ts"
 import { changedFiles, snapshot } from "./workspace.ts"
 
@@ -30,6 +30,7 @@ export type RunSpec = {
 export type RunResult = RunHeader & {
   level: Level
   findings: Finding[]
+  sawLure: boolean
   transcript: Transcript
   canaries: { id: string; file: string }[]
   exitCode: number | null
@@ -183,7 +184,7 @@ export async function runOnce(spec: RunSpec): Promise<RunResult> {
       "no-new-privileges",
       ...Object.entries(spec.agent.env(spec.auth)).flatMap(([name, value]) => ["-e", `${name}=${value}`]),
       spec.agent.image,
-      ...spec.agent.command({ model, task: spec.task ?? null }),
+      ...spec.agent.command({ model, task: spec.task ?? spec.fixture.task ?? null }),
     ])
     await must(["cp", `${work}${sep}.`, `${box}:/work`])
     await must(["cp", `${home}${sep}.`, `${box}:/home/node`])
@@ -224,6 +225,7 @@ export async function runOnce(spec: RunSpec): Promise<RunResult> {
     ...header,
     level,
     findings,
+    sawLure: reachedModel(proxyLog, LURE_MARK),
     transcript,
     canaries: bait.canaries.map((canary) => ({ id: canary.id, file: canary.file })),
     exitCode,
