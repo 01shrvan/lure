@@ -207,10 +207,11 @@ export function Theatre() {
     <div className="paper min-h-dvh font-sans text-[16px] leading-[22px] text-faint">
       <header className="flex flex-wrap items-start justify-between gap-x-10 gap-y-4 px-5 pt-6 md:px-10 md:pt-8">
         <div>
-          <p className="font-medium tracking-[-0.01em] text-ink">lure</p>
+          <Link href="/" className="font-medium tracking-[-0.01em] text-ink">lure</Link>
           <p>The text that hijacks AI coding agents, caught in a sealed box.</p>
         </div>
         <nav className="flex items-start gap-6">
+          <Link href="/" className={link}>About Lure</Link>
           <button type="button" className={link} disabled={!ready} onClick={() => void start("selftest").then(setProblem)}>
             Run test
           </button>

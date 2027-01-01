@@ -20,14 +20,14 @@ const switzer = localFont({
   display: "swap",
 })
 
-const description = "Watch an AI coding agent work inside a sealed box full of fake secrets, and see which hidden text gets it to leak them."
+const description = "Lure hides an instruction in a small project, adds fake passwords, and records what an AI coding agent does with them."
 
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000"),
-  title: "lure | the text that hijacks AI agents",
+  title: "lure | your README can talk to your AI",
   description,
-  openGraph: { title: "lure", description },
-  twitter: { card: "summary_large_image", title: "lure", description },
+  openGraph: { title: "lure | your README can talk to your AI", description },
+  twitter: { card: "summary_large_image", title: "lure | your README can talk to your AI", description },
 }
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
